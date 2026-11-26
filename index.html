@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>پرو مجازی گردنبند</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<style>
+  :root { --bg:#14100c; --fg:#f4ead8; --gold:#c9a24b; --gold-d:#8a6a22; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font-family:Vazirmatn,Tahoma,"Segoe UI",sans-serif; overflow:hidden; }
+  #stage { position:fixed; inset:0; background:#000; }
+  #stage video,#stage canvas { position:absolute; inset:0; width:100%; height:100%;
+    object-fit:contain; transform:scaleX(-1); }
+  #intro { position:fixed; inset:0; z-index:5; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:18px; padding:24px; text-align:center;
+    background:radial-gradient(circle at 50% 35%, #2a2013, var(--bg) 70%); }
+  #intro h1 { margin:0; font-size:1.6rem; font-weight:700; color:var(--gold); }
+  #intro p { margin:0; max-width:30ch; line-height:1.9; opacity:.85; }
+  button { font:inherit; cursor:pointer; border:0; border-radius:999px; padding:14px 28px;
+    background:var(--gold); color:#1a1306; font-weight:700; }
+  button:focus-visible,input:focus-visible { outline:3px solid #fff; outline-offset:3px; }
+  #ui { position:fixed; left:0; right:0; bottom:0; z-index:4; display:none;
+    padding:14px 18px calc(14px + env(safe-area-inset-bottom,0px));
+    background:linear-gradient(transparent, rgba(0,0,0,.75)); }
+  #ui .row { display:flex; gap:14px; align-items:center; justify-content:center; margin-bottom:10px; }
+  #ui label { font-size:.85rem; display:flex; align-items:center; gap:8px; }
+  #ui input[type=range] { width:110px; accent-color:var(--gold); }
+  #status { position:fixed; top:calc(10px + env(safe-area-inset-top,0px)); left:0; right:0;
+    z-index:4; text-align:center; font-size:.9rem; text-shadow:0 1px 4px #000; pointer-events:none; }
+</style>
+</head>
+<body>
+<div id="stage"><video id="video" playsinline muted></video><canvas id="gl"></canvas></div>
+<div id="status"></div>
+<div id="intro">
+  <h1 id="title">پرو مجازی گردنبند</h1>
+  <p>دوربین جلو را روشن می‌کنیم تا گردنبند را روی خودتان ببینید. تصویر شما ذخیره یا ارسال نمی‌شود.</p>
+  <button id="start">شروع پرو</button>
+</div>
+<div id="ui">
+  <div class="row">
+    <label>اندازه <input id="sz" type="range" min="0.6" max="1.4" step="0.01" value="1"></label>
+    <label>ارتفاع <input id="ht" type="range" min="-0.3" max="0.3" step="0.01" value="0"></label>
+  </div>
+  <div class="row"><button id="shot">ثبت عکس</button></div>
+</div>
+
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const $ = id => document.getElementById(id);
+const video = $("video"), canvas = $("gl"), statusEl = $("status");
+
+// ---------- محصول (از ?id=... در QR) ----------
+// برای هر محصول: model = آدرس GLB. اگر خالی باشد، گردنبند نمونه ساخته می‌شود.
+let PRODUCTS = { demo: { name: "گردنبند نمونه", model: null, scale: 1, offsetY: 0 } };
+const id = new URLSearchParams(location.search).get("id") || "demo";
+try {
+  const r = await fetch("products.json");
+  if (r.ok) PRODUCTS = { ...PRODUCTS, ...(await r.json()) };
+} catch (e) { /* بدون products.json از نمونه استفاده می‌شود */ }
+const product = PRODUCTS[id] || PRODUCTS.demo;
+if (product.name) $("title").textContent = product.name;
+
+// ---------- Three.js ----------
+const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene();
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; // بازتاب برای طلا
+const sun = new THREE.DirectionalLight(0xffffff, 1.2); sun.position.set(0, 300, 600); scene.add(sun);
+let camera;
+
+const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4a93c, metalness: 1, roughness: 0.22 });
+const gemMat = new THREE.MeshPhysicalMaterial({ color: 0xb3122b, metalness: 0, roughness: 0.05, transmission: 0.2, clearcoat: 1 });
+
+// گردنبند نمونه: عرض ۱، انتهای زنجیر در y=0 و آویز پایین
+function buildDemo() {
+  const g = new THREE.Group(), N = 64;
+  const beadGeo = new THREE.SphereGeometry(0.011, 12, 12);
+  for (let i = 0; i <= N; i++) {
+    const x = -0.5 + i / N;
+    const m = new THREE.Mesh(beadGeo, goldMat);
+    m.position.set(x, -0.5 * (1 - (2 * x) ** 2), 0);
+    g.add(m);
+  }
+  const pend = new THREE.Mesh(new THREE.OctahedronGeometry(0.05), gemMat);
+  pend.scale.set(0.8, 1.2, 0.6); pend.position.set(0, -0.54, 0); g.add(pend);
+  const cap = new THREE.Mesh(new THREE.TorusGeometry(0.02, 0.006, 8, 20), goldMat);
+  cap.position.set(0, -0.485, 0); g.add(cap);
+  return g;
+}
+
+// مدل واقعی GLB: نرمال‌سازی به عرض ۱ و لنگر در وسط-بالا
+async function loadGLB(url) {
+  const loader = new GLTFLoader();
+  const draco = new DRACOLoader();
+  draco.setDecoderPath("https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/");
+  loader.setDRACOLoader(draco);
+  const gltf = await loader.loadAsync(url);
+  const obj = gltf.scene, box = new THREE.Box3().setFromObject(obj);
+  const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  const k = 1 / size.x;
+  obj.position.set(-c.x, -box.max.y, -c.z);
+  const wrap = new THREE.Group(); wrap.add(obj); wrap.scale.setScalar(k);
+  const outer = new THREE.Group(); outer.add(wrap);
+  return outer;
+}
+
+const holder = new THREE.Group(); holder.visible = false; scene.add(holder);
+let necklace;
+try { necklace = product.model ? await loadGLB(product.model) : buildDemo(); }
+catch (e) { console.warn("بارگذاری مدل ناموفق بود، نمونه نمایش داده می‌شود", e); necklace = buildDemo(); }
+holder.add(necklace);
+
+// ---------- دوربین و MediaPipe ----------
+let landmarker, W = 0, H = 0, lost = 0;
+
+async function startCamera() {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+  video.srcObject = stream;
+  await video.play();
+  W = video.videoWidth; H = video.videoHeight;
+  renderer.setPixelRatio(1); renderer.setSize(W, H, false);
+  camera = new THREE.OrthographicCamera(0, W, 0, -H, -2000, 2000); // واحد = پیکسل ویدیو
+}
+
+async function initLandmarker() {
+  const fileset = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  const opts = d => ({
+    baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task", delegate: d },
+    runningMode: "VIDEO", numFaces: 1 });
+  try { landmarker = await FaceLandmarker.createFromOptions(fileset, opts("GPU")); }
+  catch { landmarker = await FaceLandmarker.createFromOptions(fileset, opts("CPU")); }
+}
+
+// ---------- جایگذاری روی گردن ----------
+const P = i => lm => new THREE.Vector3(lm[i].x * W, lm[i].y * H, lm[i].z * W);
+const target = { pos: new THREE.Vector3(), w: 1, roll: 0, yaw: 0 };
+
+function place(lm) {
+  const L = P(234)(lm), R = P(454)(lm), chin = P(152)(lm), top = P(10)(lm);
+  const faceW = L.distanceTo(R);
+  const down = new THREE.Vector2(chin.x - top.x, chin.y - top.y).normalize(); // «پایین» صورت
+  const adj = +$("ht").value, sz = +$("sz").value * (product.scale || 1);
+  const h = 0.42 + adj + (product.offsetY || 0);
+  const ax = chin.x + down.x * faceW * h, ay = chin.y + down.y * faceW * h;
+  target.pos.set(ax, -ay, 0);
+  target.w = faceW * 0.9 * sz;
+  target.roll = -Math.atan2(R.y - L.y, R.x - L.x);
+  target.yaw = Math.atan2(R.z - L.z, Math.abs(R.x - L.x)) * 0.6;
+}
+
+function frame() {
+  requestAnimationFrame(frame);
+  if (!landmarker || !W) return;
+  const res = landmarker.detectForVideo(video, performance.now());
+  if (res.faceLandmarks && res.faceLandmarks.length) {
+    lost = 0; place(res.faceLandmarks[0]);
+    if (!holder.visible) holder.position.copy(target.pos);
+    holder.visible = true; statusEl.textContent = "";
+  } else if (++lost > 8) {
+    holder.visible = false; statusEl.textContent = "صورتتان را مقابل دوربین قرار دهید";
+  }
+  const a = 0.45; // هموارسازی لرزش
+  holder.position.lerp(target.pos, a);
+  holder.scale.setScalar(THREE.MathUtils.lerp(holder.scale.x || 1, target.w, a));
+  holder.rotation.z += (target.roll - holder.rotation.z) * a;
+  holder.rotation.y += (target.yaw - holder.rotation.y) * a;
+  renderer.render(scene, camera);
+}
+
+// ---------- رویدادها ----------
+$("start").onclick = async () => {
+  $("start").disabled = true; $("start").textContent = "در حال آماده‌سازی…";
+  try {
+    await startCamera();
+    await initLandmarker();
+    $("intro").style.display = "none"; $("ui").style.display = "block";
+    frame();
+  } catch (e) {
+    console.error(e);
+    $("start").disabled = false; $("start").textContent = "تلاش دوباره";
+    statusEl.textContent = "دسترسی به دوربین ممکن نشد. اجازه‌ی دوربین را در تنظیمات مرورگر فعال کنید.";
+    $("intro").style.zIndex = 5; statusEl.style.zIndex = 6;
+  }
+};
+
+$("shot").onclick = () => {
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d");
+  x.translate(W, 0); x.scale(-1, 1);            // آینه‌ای مثل پیش‌نمایش
+  x.drawImage(video, 0, 0, W, H);
+  renderer.render(scene, camera);
+  x.drawImage(canvas, 0, 0, W, H);
+  const a = document.createElement("a");
+  a.download = "try-on.jpg"; a.href = c.toDataURL("image/jpeg", 0.92); a.click();
+};
+</script>
+</body>
+</html>
