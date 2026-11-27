@@ -68,7 +68,7 @@ const video = $("video"), canvas = $("gl"), statusEl = $("status");
 // برای هر محصول: model = آدرس GLB. اگر خالی باشد، گردنبند نمونه ساخته می‌شود.
 let PRODUCTS = {
   demo: { name: "گردنبند نمونه", model: null, scale: 1, offsetY: 0 },
-  necklace01: { name: "گردنبند صدفی", model: "models/necklace01.glb", scale: 1, offsetY: 0 }
+  necklace01: { name: "گردنبند صدفی", model: "necklace01.glb", scale: 1, offsetY: 0 }
 };
 const id = new URLSearchParams(location.search).get("id") || "necklace01";
 try {
