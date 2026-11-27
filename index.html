@@ -26,14 +26,16 @@
   button { font:inherit; cursor:pointer; border:0; border-radius:999px; padding:14px 28px;
     background:var(--gold); color:#1a1306; font-weight:700; }
   button:focus-visible,input:focus-visible { outline:3px solid #fff; outline-offset:3px; }
-  #ui { position:fixed; left:0; right:0; bottom:0; z-index:4; display:none;
-    padding:14px 18px calc(14px + env(safe-area-inset-bottom,0px));
-    background:linear-gradient(transparent, rgba(0,0,0,.75)); }
-  #ui .row { display:flex; gap:14px; align-items:center; justify-content:center; margin-bottom:10px; }
+  #ui { position:fixed; left:0; right:0; top:0; z-index:4; display:none;
+    flex-wrap:wrap; justify-content:center; align-items:center; gap:8px 14px;
+    padding:calc(10px + env(safe-area-inset-top,0px)) 14px 22px;
+    background:linear-gradient(rgba(0,0,0,.75), transparent); }
+  #ui .row { display:flex; gap:14px; align-items:center; justify-content:center; }
   #ui label { font-size:.85rem; display:flex; align-items:center; gap:8px; }
-  #ui input[type=range] { width:110px; accent-color:var(--gold); }
-  #status { position:fixed; top:calc(10px + env(safe-area-inset-top,0px)); left:0; right:0;
-    z-index:4; text-align:center; font-size:.9rem; text-shadow:0 1px 4px #000; pointer-events:none; }
+  #ui input[type=range] { width:90px; accent-color:var(--gold); }
+  #ui button { padding:8px 18px; font-size:.9rem; }
+  #status { position:fixed; bottom:calc(14px + env(safe-area-inset-bottom,0px)); left:0; right:0;
+    z-index:6; text-align:center; font-size:.9rem; padding:0 16px; text-shadow:0 1px 4px #000; pointer-events:none; }
 </style>
 </head>
 <body>
@@ -64,13 +66,16 @@ const video = $("video"), canvas = $("gl"), statusEl = $("status");
 
 // ---------- محصول (از ?id=... در QR) ----------
 // برای هر محصول: model = آدرس GLB. اگر خالی باشد، گردنبند نمونه ساخته می‌شود.
-let PRODUCTS = { demo: { name: "گردنبند نمونه", model: null, scale: 1, offsetY: 0 } };
-const id = new URLSearchParams(location.search).get("id") || "demo";
+let PRODUCTS = {
+  demo: { name: "گردنبند نمونه", model: null, scale: 1, offsetY: 0 },
+  necklace01: { name: "گردنبند صدفی", model: "models/necklace01.glb", scale: 1, offsetY: 0 }
+};
+const id = new URLSearchParams(location.search).get("id") || "necklace01";
 try {
   const r = await fetch("products.json");
   if (r.ok) PRODUCTS = { ...PRODUCTS, ...(await r.json()) };
 } catch (e) { /* بدون products.json از نمونه استفاده می‌شود */ }
-const product = PRODUCTS[id] || PRODUCTS.demo;
+const product = PRODUCTS[id] || PRODUCTS.necklace01;
 if (product.name) $("title").textContent = product.name;
 
 // ---------- Three.js ----------
@@ -188,12 +193,19 @@ $("start").onclick = async () => {
   try {
     await startCamera();
     await initLandmarker();
-    $("intro").style.display = "none"; $("ui").style.display = "block";
+    $("intro").style.display = "none"; $("ui").style.display = "flex";
     frame();
   } catch (e) {
     console.error(e);
     $("start").disabled = false; $("start").textContent = "تلاش دوباره";
-    statusEl.textContent = "دسترسی به دوربین ممکن نشد. اجازه‌ی دوربین را در تنظیمات مرورگر فعال کنید.";
+    let why = "خطا: " + (e.name || "") + " " + (e.message || "");
+    if (!window.isSecureContext) why = "این صفحه روی HTTPS باز نشده. آدرس باید با https:// شروع شود.";
+    else if (!navigator.mediaDevices) why = "این مرورگر دوربین را پشتیبانی نمی‌کند. صفحه را در Safari یا Chrome باز کنید.";
+    else if (e.name === "NotAllowedError") why = "اجازه‌ی دوربین داده نشده یا مسدود است. از تنظیمات سایت در مرورگر، Camera را روی Allow بگذارید و صفحه را دوباره بارگذاری کنید.";
+    else if (e.name === "NotFoundError") why = "دوربین جلو پیدا نشد.";
+    else if (e.name === "NotReadableError") why = "برنامه‌ی دیگری از دوربین استفاده می‌کند. آن را ببندید.";
+    if (window.self !== window.top) why += " (صفحه داخل iframe است؛ آن را مستقیم باز کنید.)";
+    statusEl.textContent = why;
     $("intro").style.zIndex = 5; statusEl.style.zIndex = 6;
   }
 };
