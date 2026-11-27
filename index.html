@@ -54,6 +54,27 @@
   <div class="row"><button id="shot">ثبت عکس</button></div>
 </div>
 
+<script>
+// نمایش خطا روی صفحه (برای عیب‌یابی در موبایل)
+(function () {
+  function show(m) {
+    var s = document.getElementById("status");
+    if (!s) return;
+    s.style.cssText += ";background:rgba(0,0,0,.85);padding:10px 14px;white-space:pre-wrap;font-size:12px";
+    s.textContent = m;
+  }
+  window.addEventListener("error", function (e) {
+    show("خطا: " + (e.message || "") + " " + String(e.filename || "").split("/").pop() + ":" + (e.lineno || ""));
+  });
+  window.addEventListener("unhandledrejection", function (e) {
+    show("خطا: " + ((e.reason && e.reason.message) || e.reason));
+  });
+  if (!(window.HTMLScriptElement && HTMLScriptElement.supports && HTMLScriptElement.supports("importmap")))
+    show("مرورگر قدیمی است (importmap پشتیبانی نمی‌شود). iOS را به ۱۶٫۴ یا بالاتر و مرورگر را آپدیت کنید.");
+  else if (!window.isSecureContext)
+    show("آدرس صفحه باید با https:// شروع شود.");
+})();
+</script>
 <script type="module">
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
